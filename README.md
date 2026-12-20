@@ -1,216 +1,129 @@
 # DMI Weather API
 
-A Laravel-based proxy API for the Danish Meteorological Institute (DMI) weather data services. This API provides a clean, RESTful interface to access current weather conditions, forecasts, and historical weather data for locations across Denmark.
+A JSON API for the weather in Denmark: what a station measures now, the forecast for the next hours, and the
+weather of a period in the past. The data comes from the open data API of the Danish Meteorological Institute
+(DMI).
 
-## Features
+## Routes
 
--   **Current Weather**: Real-time weather observations from DMI weather stations
--   **Weather Forecasts**: Up to 72 hours of forecast data
--   **Historical Data**: Access to historical weather records with flexible time resolutions
--   **Automatic Wind Chill**: Calculated and included when conditions meet criteria (≤10°C, >1.3 m/s wind)
--   **Smart Geocoding**: Support for city names, postal codes, and coordinates with caching
--   **Response Caching**: Configurable cache durations for optimal performance
+- `GET /api/weather/current/{location}` - what the closest station measured last
+- `GET /api/weather/forecast/{location}` - the forecast, hour by hour
+- `GET /api/weather/historical/{location}` - the weather of a period in the past
+- `GET /` - the documentation, with a form to try each route
+- `GET /up` - answers `OK` while the server runs
 
-## Requirements
+A `location` is the name of a Danish town or municipality (`copenhagen`, `aarhus`), a postal code (`2100`) or
+coordinates in Denmark (`55.6761,12.5683`).
 
--   PHP 8.3+
--   Composer
--   DMI API Keys (Climate, MetObs, and Forecast)
-
-## Installation
-
-1. Clone the repository:
-
-```bash
-git clone https://github.com/cmandersen/dmi-proxy.git
-cd dmi-proxy
-```
-
-2. Install dependencies:
+| Route | Parameter | Meaning |
+| --- | --- | --- |
+| current | `parameters[]` | Only these: `temperature`, `humidity`, `wind`, `pressure`. The default is all |
+| forecast | `hours` | How many hours, from 1 to 72. The default is 48 |
+| historical | `from`, `to` | The period, as ISO dates such as `2024-01-31` or `2024-01-31T12:00:00+01:00`. Required |
+| historical | `resolution` | `hour`, `day` (the default), `month` or `year` |
+| historical | `parameters[]` | Only these: `temperature`, `precipitation`, `wind`, `humidity`, `sunshine`. The default is the first three |
 
 ```bash
-composer install
+curl "http://localhost:8000/api/weather/historical/odense?from=2024-01-01&to=2024-01-31"
 ```
 
-3. Copy the environment file and configure:
+Wind chill is added where the temperature is at most 10 °C and the wind is above 1.3 m/s.
 
-```bash
-cp .env.example .env
-```
+A problem is answered as JSON with an `error` and the `location` that was asked for: 400 for a place nobody
+knows, 404 for a place without a station nearby, 502 when DMI refuses, and 503 with `Retry-After` when DMI is
+busy or cannot be reached. A parameter that cannot be is a 422 with an `errors` block.
 
-4. Generate application key:
+## Technical stack
 
-```bash
-php artisan key:generate
-```
+One Rust program:
 
-5. Configure your DMI API keys in `.env`:
+- Axum and Tokio for HTTP
+- The places of Denmark are compiled into the program (`src/places.json`)
+- What DMI answers is kept in memory: each station's measurement, each forecast and each parameter's climate
+  records on their own, so that one answer from DMI serves every request that needs it
 
-```env
-DMI_CLIMATE_KEY=your_climate_api_key
-DMI_METOBS_KEY=your_metobs_api_key
-DMI_FORECAST_KEY=your_forecast_api_key
-```
+There is no database, cache or queue to run next to it. A restart empties what is kept, and the next requests
+ask DMI again.
 
-6. (Optional) Configure cache TTL values:
+## Development setup
 
-```env
-DMI_CACHE_CURRENT=300        # 5 minutes
-DMI_CACHE_FORECAST=1800      # 30 minutes
-DMI_CACHE_FORECAST_LAST_GOOD=21600  # 6 hours, served (stale: true) when DMI fails
-DMI_CACHE_HISTORICAL=86400   # 24 hours
-DMI_CACHE_STATIONS=86400     # 24 hours
-```
+Everything runs through Docker Compose.
 
-Geocoding uses the bundled dataset in `database/data/locations.json` (municipalities, towns and postal codes from DAWA and GeoNames), so no setup is needed.
+1. Copy `docker-compose.override.yml.example` to `docker-compose.override.yml`
+2. Copy `.env.example` to `.env` and set the three keys from DMI
+3. Build and start the API:
+   ```bash
+   docker compose up -d --build
+   ```
+4. Open http://localhost:8000
 
-## Usage
+## Commands
 
-Start the development server:
+The program takes one command:
 
-```bash
-php artisan serve
-```
+- `serve` - serve the API (the default)
+- `up` - check that the server answers
 
-Visit the API documentation at `http://localhost:8000`
+Tests and linting run in the `toolchain` service, which comes with `docker-compose.override.yml`:
 
-### API Endpoints
+- `docker compose run --rm toolchain cargo test`
+- `docker compose run --rm toolchain cargo clippy --all-targets`
+- `docker compose run --rm toolchain cargo fmt`
 
-#### Get Current Weather
+## Configuration
 
-```http
-GET /api/weather/current/{location}
-```
+Copy `.env.example` to `.env` to change a setting. Docker Compose reads it and hands every setting in it to the
+program.
 
-**Parameters:**
+| Setting | Meaning | Default |
+| --- | --- | --- |
+| `DMI_METOBS_KEY`, `DMI_CLIMATE_KEY`, `DMI_FORECAST_KEY` | The keys for DMI's three services | none |
+| `DMI_CACHE_CURRENT` | Seconds a station's measurement is kept | 300 |
+| `DMI_CACHE_FORECAST` | Seconds a forecast is kept | 1800 |
+| `DMI_CACHE_FORECAST_LAST_GOOD` | Seconds the last forecast is kept for when DMI fails. It is answered with `stale: true` | 21600 |
+| `DMI_CACHE_HISTORICAL` | Seconds climate records are kept | 86400 |
+| `DMI_CACHE_STATIONS` | Seconds the closest station of a place is kept | 86400 |
 
--   `location` (path): City name, postal code, or coordinates (lat,lon)
--   `parameters` (query, optional): Array of parameters to include (`temperature`, `humidity`, `wind`, `pressure`)
+## History
 
-**Example:**
+This program replaced a Laravel application with a Redis in December 2026. The routes, parameters, JSON and
+error messages are the ones that application served: both were sent the same 254 requests against a stand-in
+for DMI, and their answers were compared byte by byte. These are the differences, all on purpose:
 
-```bash
-curl http://localhost:8000/api/weather/current/copenhagen
-```
+- Dates are ISO dates only. The earlier application also read `1 January 2024`, `01/02/2024`, `2024-W01`,
+  `@1704067200` and names of time zones; those are now a 422
+- Errors are always JSON. A client that sent no `Accept: application/json` used to get a redirect to the
+  front page for a parameter that cannot be, and an HTML page for a path or a method that is not there
+- A path that is not there answers `{"message":"Not Found"}`, a method that is not taken
+  `{"message":"Method Not Allowed"}`, without Laravel's sentences. Several slashes at the end of a path are
+  not found
+- What is asked for no longer depends on who asked first. The earlier application kept whole answers, so the
+  order of the fields, the name of the place and the timestamp could come from an earlier request for the
+  same place
+- A parameter that DMI failed to answer is asked for again at the next request, and not left out for as long
+  as the answer was kept
+- DMI is asked again after it cannot be reached or answers with a 5xx, and not after a 4xx
+- A station without a position is skipped (it was a 500), and a forecast that is not JSON is a 502 (it was
+  a 500)
+- JSON holds `/` and `ø` as they are, not as `\/` and `\u00f8`
+- `/up` answers the text `OK`, not a page. `/robots.txt` and `/favicon.ico` may be kept for a day
+- The front page says how long the closest station is kept, where it said how long geocoding was
 
-#### Get Forecast
-
-```http
-GET /api/weather/forecast/{location}
-```
-
-**Parameters:**
-
--   `location` (path): City name, postal code, or coordinates
--   `hours` (query, optional): Number of hours to forecast (1-72, default: 48)
-
-**Example:**
-
-```bash
-curl http://localhost:8000/api/weather/forecast/aarhus?hours=24
-```
-
-#### Get Historical Weather
-
-```http
-GET /api/weather/historical/{location}
-```
-
-**Parameters:**
-
--   `location` (path): City name, postal code, or coordinates
--   `from` (query, required): Start date (YYYY-MM-DD)
--   `to` (query, required): End date (YYYY-MM-DD)
--   `resolution` (query, optional): Time resolution (`hour`, `day`, `month`, `year`, default: `day`)
--   `parameters` (query, optional): Array of parameters (`temperature`, `precipitation`, `wind`, `humidity`, `sunshine`)
-
-**Example:**
-
-```bash
-curl "http://localhost:8000/api/weather/historical/odense?from=2024-01-01&to=2024-01-31&resolution=day"
-```
-
-## Testing
-
-Run the test suite:
-
-```bash
-php artisan test
-```
-
-Run specific tests:
-
-```bash
-php artisan test --filter=WeatherControllerTest
-```
-
-The project includes 68 tests covering:
-
--   Unit tests for services and transformers
--   Feature tests for API endpoints
--   Wind chill calculation tests
--   Geocoding service tests
-
-## Code Formatting
-
-This project uses Laravel Pint for code formatting:
-
-```bash
-vendor/bin/pint
-```
-
-## Project Structure
-
-```
-app/
-├── Actions/          # Reusable action classes
-├── DTOs/            # Data Transfer Objects
-├── Enums/           # Validation enums
-├── Exceptions/      # Custom exceptions
-├── Http/
-│   ├── Controllers/
-│   │   └── Api/     # API controllers
-│   └── Requests/
-│       └── Api/     # Form request validation
-└── Services/        # Business logic services
-    ├── Location/    # Geocoding services
-    └── Weather/     # Weather data services
-```
-
-## Wind Chill Calculation
-
-Wind chill is automatically calculated using the North American and UK wind chill index formula when:
-
--   Temperature is at or below 10°C
--   Wind speed is above 1.3 m/s (4.68 km/h)
-
-Formula:
-
-```
-Wind Chill (°C) = 13.12 + 0.6215T - 11.37V^0.16 + 0.3965TV^0.16
-
-Where:
-  T = Air temperature (°C)
-  V = Wind speed (km/h)
-```
-
-## Cache Management
-
-The API implements intelligent caching:
-
--   **Current weather**: 5 minutes (configurable)
--   **Forecast data**: 30 minutes (configurable)
--   **Historical data**: 24 hours (configurable)
--   **Nearest station lookups**: 24 hours (configurable)
-
-Clear all caches:
-
-```bash
-php artisan cache:clear
-```
+The Laravel application is in the git history. `f023633` is its last commit on the main branch.
 
 ## Credits
 
--   Weather data provided by [Danish Meteorological Institute (DMI)](https://www.dmi.dk/)
--   Location data exported from DAWA (Danish Address Web API) before its shutdown on 1 October 2026
--   Postal code place names from [GeoNames](https://www.geonames.org/), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+- Weather data from the [Danish Meteorological Institute (DMI)](https://www.dmi.dk/)
+- Places exported from DAWA (Danmarks Adressers Web API) before it shut down on 1 October 2026
+- Names of postal codes from [GeoNames](https://www.geonames.org/), licensed under
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+
+## Project structure
+
+- `src/` - the program
+  - `places.rs`, `places.json` - from the name of a place to its coordinates
+  - `dmi/` - the calls to DMI, and a stand-in for the tests
+  - `weather/` - the closest station, and the three kinds of weather with what is kept of each
+  - `web/` - routes, parameters, answers and the documentation page
+  - `numbers.rs`, `stamp.rs` - numbers and dates, written the way PHP wrote them
+  - `cache.rs` - what is kept in memory, and for how long

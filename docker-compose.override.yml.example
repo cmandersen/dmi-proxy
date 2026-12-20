@@ -1,0 +1,27 @@
+# What only a development machine needs. docker-compose.yml is the API as it is deployed.
+services:
+  web:
+    ports:
+      - "127.0.0.1:8000:80"
+
+  # cargo, for example: docker compose run --rm toolchain cargo test
+  toolchain:
+    profiles: ["tools"]
+    build:
+      dockerfile_inline: |
+        FROM rust:1-bookworm
+        RUN rustup component add rustfmt clippy
+    image: dmi-proxy-toolchain
+    working_dir: /workspace
+    environment:
+      CARGO_TARGET_DIR: /cargo-target
+    volumes:
+      - .:/workspace
+      - cargo-registry:/usr/local/cargo/registry
+      - cargo-git:/usr/local/cargo/git
+      - cargo-target:/cargo-target
+
+volumes:
+  cargo-registry:
+  cargo-git:
+  cargo-target:
