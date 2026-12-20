@@ -92,7 +92,7 @@ Weather data is cached in `DmiWeatherService:21-50` with TTLs defined in `config
 - Forecast: 30 minutes (1800s)
 - Historical: 24 hours (86400s)
 
-Cache keys include location coordinates for proper invalidation.
+Cache keys include location coordinates and, for current and historical weather, the requested parameters.
 
 ### Database
 Uses SQLite by default (`DB_CONNECTION=sqlite`). Database file should exist at `database/database.sqlite`.

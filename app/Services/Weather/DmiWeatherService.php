@@ -26,17 +26,18 @@ class DmiWeatherService
     public function getCurrentWeather(string $location, array $parameters = []): WeatherDataDTO
     {
         $coords = $this->geocoding->geocode($location);
-        $cacheKey = "weather:current:{$coords['lat']}:{$coords['lon']}";
+
+        // Map user-friendly parameter names to DMI parameter IDs
+        $parameterIds = empty($parameters)
+            ? ['temp_dry', 'humidity_past1h', 'wind_speed_past1h', 'wind_dir', 'pressure_at_sea']
+            : $this->mapCurrentWeatherParameters($parameters);
+
+        $cacheKey = "weather:current:{$coords['lat']}:{$coords['lon']}:".$this->parameterCacheSegment($parameterIds);
 
         return Cache::remember($cacheKey, config('services.dmi.cache_ttl.current'),
-            function () use ($coords, $parameters) {
+            function () use ($coords, $parameterIds) {
                 // Find nearest station
                 $station = $this->findNearestStation($coords['lat'], $coords['lon']);
-
-                // Map user-friendly parameter names to DMI parameter IDs
-                $parameterIds = empty($parameters)
-                    ? ['temp_dry', 'humidity_past1h', 'wind_speed_past1h', 'wind_dir', 'pressure_at_sea']
-                    : $this->mapCurrentWeatherParameters($parameters);
 
                 $responses = $this->fetchMultipleParameters($station['id'], $parameterIds);
 
@@ -133,17 +134,19 @@ class DmiWeatherService
         array $parameters = []
     ): HistoricalWeatherDTO {
         $coords = $this->geocoding->geocode($location);
-        $cacheKey = "weather:historical:{$coords['lat']}:{$coords['lon']}:{$from}:{$to}:{$timeResolution}";
+
+        // Map user-friendly parameter names to DMI parameter IDs
+        $parameterIds = empty($parameters)
+            ? ['mean_temp', 'acc_precip', 'mean_wind_speed']
+            : $this->mapHistoricalParameters($parameters);
+
+        $cacheKey = "weather:historical:{$coords['lat']}:{$coords['lon']}:{$from}:{$to}:{$timeResolution}:"
+            .$this->parameterCacheSegment($parameterIds);
 
         return Cache::remember($cacheKey, config('services.dmi.cache_ttl.historical', 86400),
-            function () use ($coords, $location, $from, $to, $timeResolution, $parameters) {
+            function () use ($coords, $location, $from, $to, $timeResolution, $parameterIds) {
                 // Find nearest station
                 $station = $this->findNearestStation($coords['lat'], $coords['lon']);
-
-                // Map user-friendly parameter names to DMI parameter IDs
-                $parameterIds = empty($parameters)
-                    ? ['mean_temp', 'acc_precip', 'mean_wind_speed']
-                    : $this->mapHistoricalParameters($parameters);
 
                 // Fetch climate data for multiple parameters
                 $responses = $this->fetchHistoricalParameters(
@@ -348,6 +351,19 @@ class DmiWeatherService
         $c = 2 * atan2(sqrt($a), sqrt(1 - $a));
 
         return $earthRadius * $c;
+    }
+
+    /**
+     * The part of a cache key that tells one set of DMI parameters from another, whatever order they were asked in.
+     *
+     * @param  list<string>  $parameterIds
+     */
+    private function parameterCacheSegment(array $parameterIds): string
+    {
+        $parameterIds = array_unique($parameterIds);
+        sort($parameterIds);
+
+        return implode(',', $parameterIds);
     }
 
     private function mapCurrentWeatherParameters(array $requested): array
