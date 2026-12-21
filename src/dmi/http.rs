@@ -72,7 +72,7 @@ impl Http {
         }
     }
 
-    /// Ask, and ask again when DMI is broken or cannot be reached. A refusal is final.
+    /// Ask, and ask again when DMI is busy or broken or cannot be reached. A refusal is final.
     fn ask(
         &self,
         path: &str,
@@ -85,11 +85,7 @@ impl Http {
 
         loop {
             let answer = self.ask_once(path, query, key, accept, patience.timeout);
-            let again = match answer {
-                Err(Failure::Unreachable) => true,
-                Err(Failure::Refused(status)) => status >= 500,
-                Ok(_) => false,
-            };
+            let again = matches!(&answer, Err(failure) if failure.is_temporary());
 
             match waits.next() {
                 Some(wait) if again => sleep(*wait),
@@ -396,11 +392,24 @@ mod tests {
     }
 
     #[test]
-    fn being_told_to_slow_down_is_final_too() {
-        let (dmi, requests) = server(&[(429, "Too Many Requests"), (200, "{}")]);
+    fn being_told_to_slow_down_is_asked_again() {
+        let (dmi, requests) = server(&[(429, "Too Many Requests"), (200, r#"{"ranges": {}}"#)]);
+
+        assert_eq!(dmi.forecast("POINT(12.57 55.68)"), Ok(json!({"ranges": {}})));
+        assert_eq!(requests.iter().take(2).count(), 2);
+    }
+
+    #[test]
+    fn a_forecast_is_asked_three_times_and_no_more_when_dmi_is_busy() {
+        let (dmi, requests) = server(&[
+            (429, "Too Many Requests"),
+            (429, "Too Many Requests"),
+            (429, "Too Many Requests"),
+            (200, "{}"),
+        ]);
 
         assert_eq!(dmi.forecast("POINT(12.57 55.68)"), Err(Failure::Refused(429)));
-        assert!(requests.recv().is_ok());
+        assert_eq!(requests.iter().take(3).count(), 3);
         assert!(requests.try_recv().is_err());
     }
 
