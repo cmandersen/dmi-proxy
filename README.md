@@ -83,6 +83,25 @@ program.
 | `DMI_CACHE_FORECAST_LAST_GOOD` | Seconds the last forecast is kept for when DMI fails. It is answered with `stale: true` | 21600 |
 | `DMI_CACHE_HISTORICAL` | Seconds climate records are kept | 86400 |
 | `DMI_CACHE_STATIONS` | Seconds the closest station of a place is kept | 86400 |
+| `TALLY_URL`, `TALLY_TOKEN` | Where the tally is, and its write token | none |
+
+## Statistics
+
+With `TALLY_URL` and `TALLY_TOKEN` set, the program counts how it is used. It sends the counts to the tally, which is
+part of [server-dashboard](https://github.com/cmandersen/server-dashboard), every five minutes and when it stops:
+
+| Event | Subject | Detail |
+| --- | --- | --- |
+| `request` | `current`, `forecast` or `historical` | The status it was answered with |
+| `caller` | The site whose page asked, or `(none)` for a program | |
+| `place` | The name of the place, `(coordinates)` or `(outside Denmark)` | |
+| `search_empty` | A place nobody knows, as it was typed. The tally forgets it after 30 days | `places` |
+| `dmi` | DMI's service: `stations`, `observations`, `forecast` or `climate` | `answered`, `refused 429` and the like, `unreachable`, `kept` when it did not have to be asked, or `stale` when an old forecast was served |
+| `dmi_time` | DMI's service | How long it took, with the times it was asked again |
+
+An address, a browser or coordinates are never sent, and nothing ties two counts to the same client. A request that a
+browser answers from its own cache is not counted. When the tally does not answer, those counts are lost and the API
+goes on. The documentation page loads the tally's script, which needs only `TALLY_URL`.
 
 ## History
 
@@ -127,3 +146,4 @@ The Laravel application is in the git history. `f023633` is its last commit on t
   - `web/` - routes, parameters, answers and the documentation page
   - `numbers.rs`, `stamp.rs` - numbers and dates, written the way PHP wrote them
   - `cache.rs` - what is kept in memory, and for how long
+  - `tally.rs` - what is counted of the use, and sending it to the tally

@@ -44,7 +44,11 @@ impl Weather {
         let key = place(at);
 
         let (forecast, stale) = match self.forecasts.get(&key, self.clock.now()) {
-            Some(forecast) => (forecast, false),
+            Some(forecast) => {
+                self.count_kept("forecast");
+
+                (forecast, false)
+            }
             None => match self.ask_for_forecast(at) {
                 Ok(forecast) => {
                     let forecast = Arc::new(forecast);
@@ -56,7 +60,11 @@ impl Weather {
                     (forecast, false)
                 }
                 Err(problem) => match self.last_good_forecasts.get(&key, self.clock.now()) {
-                    Some(forecast) => (forecast, true),
+                    Some(forecast) => {
+                        self.tally.count("dmi", "forecast", "stale");
+
+                        (forecast, true)
+                    }
                     None => return Err(problem),
                 },
             },

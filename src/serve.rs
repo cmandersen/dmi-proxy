@@ -5,9 +5,11 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 
 use crate::config::Config;
+use crate::dmi::counted::Counted;
 use crate::dmi::http::Http;
 use crate::places::Places;
 use crate::stamp::Clock;
+use crate::tally::Tally;
 use crate::weather::Weather;
 use crate::web::{self, App, Shared};
 
@@ -17,18 +19,29 @@ pub fn run(config: Config) -> Result<()> {
     }
 
     let clock = Clock::system();
+    let tally = Arc::new(Tally::new(&config));
     let app: Shared = Arc::new(App {
         weather: Weather::new(
-            Arc::new(Http::new(&config.dmi, config.keys)),
+            Arc::new(Counted::new(Http::new(&config.dmi, config.keys), tally.clone())),
             Places::bundled()?,
             clock.clone(),
             config.keep,
+            tally.clone(),
         ),
         keep: config.keep,
         clock,
+        tally: tally.clone(),
+        tally_url: config.tally_url,
     });
 
-    tokio::runtime::Builder::new_multi_thread()
+    if tally.is_on() {
+        let tally = tally.clone();
+        std::thread::Builder::new()
+            .name("tally".to_owned())
+            .spawn(move || tally.keep_telling())?;
+    }
+
+    let served = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?
         .block_on(async move {
@@ -42,7 +55,11 @@ pub fn run(config: Config) -> Result<()> {
                 .await?;
 
             Ok(())
-        })
+        });
+    // What was counted since the last time would otherwise be lost with every deployment.
+    tally.tell();
+
+    served
 }
 
 /// Wait until the server is asked to stop, with Ctrl-C or by the container being stopped.

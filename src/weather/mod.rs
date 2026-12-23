@@ -18,6 +18,7 @@ use crate::config::Keep;
 use crate::dmi::{Dmi, Failure};
 use crate::places::{Coordinates, Places, Unknown};
 use crate::stamp::Clock;
+use crate::tally::Tally;
 
 pub use historical::Resolution;
 
@@ -121,6 +122,7 @@ pub struct Weather {
     places: Places,
     clock: Clock,
     keep: Keep,
+    tally: Arc<Tally>,
     stations: Cache<Place, Arc<station::Station>>,
     observations: Cache<(String, &'static str), Option<current::Observation>>,
     forecasts: Cache<Place, Arc<forecast::Forecast>>,
@@ -137,12 +139,13 @@ fn place(at: Coordinates) -> Place {
 }
 
 impl Weather {
-    pub fn new(dmi: Arc<dyn Dmi>, places: Places, clock: Clock, keep: Keep) -> Weather {
+    pub fn new(dmi: Arc<dyn Dmi>, places: Places, clock: Clock, keep: Keep, tally: Arc<Tally>) -> Weather {
         Weather {
             dmi,
             places,
             clock,
             keep,
+            tally,
             stations: Cache::new(MOST_STATIONS),
             observations: Cache::new(MOST_OBSERVATIONS),
             forecasts: Cache::new(MOST_FORECASTS),
@@ -153,7 +156,17 @@ impl Weather {
 
     /// Where a place is, or why it is not known.
     fn find(&self, location: &str) -> Result<Coordinates, Problem> {
-        self.places.find(location).map_err(|unknown| match unknown {
+        let found = self.places.find(location);
+        match &found {
+            Ok(_) => self
+                .tally
+                .count("place", self.places.name(location).unwrap_or("(coordinates)"), ""),
+            Err(Unknown::Outside) => self.tally.count("place", "(outside Denmark)", ""),
+            // Anything can be typed here. The tally forgets searches after a while, so it is told as one.
+            Err(Unknown::Name(_)) => self.tally.count("search_empty", location, "places"),
+        }
+
+        found.map_err(|unknown| match unknown {
             Unknown::Outside => Problem::new(400, "Coordinates must be within Denmark."),
             Unknown::Name(suggestions) => {
                 let mut message = format!(
@@ -167,6 +180,11 @@ impl Weather {
                 Problem { status: 400, message }
             }
         })
+    }
+
+    /// Count that one of DMI's services did not have to be asked, because its last answer was still kept.
+    fn count_kept(&self, service: &str) {
+        self.tally.count("dmi", service, "kept");
     }
 }
 
@@ -248,6 +266,63 @@ mod tests {
         assert_eq!(
             weather.find("48.85,2.35"),
             Err(Problem::new(400, "Coordinates must be within Denmark."))
+        );
+    }
+
+    #[test]
+    fn places_are_counted_by_name_and_never_by_where_they_are() {
+        let (_dmi, weather, _clock) = testing::weather();
+        for location in ["Copenhagen", "københavn", "55.6761,12.5683", "48.85,2.35", "Arhus"] {
+            let _ = weather.find(location);
+        }
+
+        assert_eq!(
+            weather.tally.counted(),
+            [
+                "place | (coordinates) | : 1",
+                "place | (outside Denmark) | : 1",
+                "place | københavn | : 2",
+                "search_empty | Arhus | places: 1",
+            ]
+        );
+    }
+
+    #[test]
+    fn what_was_kept_is_counted_for_each_service_and_so_is_a_stale_forecast() {
+        let (dmi, weather, clock) = testing::weather();
+        testing::measure_everything(&dmi);
+        dmi.answer("forecast", testing::forecast_from(testing::NOON, 3));
+        dmi.answer("climate mean_temp", testing::recorded(&[]));
+        let ask = || {
+            let day = |date: &str| crate::stamp::Stamp::utc(testing::seconds(date));
+            weather.current("odense", &["temp_dry", "wind_dir"]).unwrap();
+            weather.forecast("odense", 2).unwrap();
+            let (from, to) = (day("2024-01-01"), day("2024-01-02"));
+            weather
+                .historical("odense", from, to, Resolution::Day, &["mean_temp"])
+                .unwrap();
+        };
+
+        ask();
+        weather.tally.counted();
+        ask();
+        assert_eq!(
+            weather.tally.counted(),
+            [
+                "dmi | climate | kept: 1",
+                "dmi | forecast | kept: 1",
+                "dmi | observations | kept: 2",
+                "dmi | stations | kept: 2",
+                "place | odense | : 3",
+            ]
+        );
+
+        clock.set(testing::NOON + 1800);
+        dmi.fail("forecast", Failure::Unreachable);
+        weather.forecast("odense", 2).unwrap();
+        assert_eq!(
+            weather.tally.counted(),
+            ["dmi | forecast | stale: 1", "place | odense | : 1"]
         );
     }
 

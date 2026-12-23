@@ -10,6 +10,7 @@ mod numbers;
 mod places;
 mod serve;
 mod stamp;
+mod tally;
 #[cfg(test)]
 mod testing;
 mod weather;

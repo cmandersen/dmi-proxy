@@ -13,10 +13,10 @@ use axum::body::Body;
 use axum::extract::{RawQuery, Request, State};
 use axum::http::header::{
     ACCESS_CONTROL_ALLOW_HEADERS, ACCESS_CONTROL_ALLOW_METHODS, ACCESS_CONTROL_ALLOW_ORIGIN, ACCESS_CONTROL_MAX_AGE,
-    ACCESS_CONTROL_REQUEST_HEADERS, ACCESS_CONTROL_REQUEST_METHOD, ALLOW, CACHE_CONTROL, CONTENT_TYPE, RETRY_AFTER,
-    VARY,
+    ACCESS_CONTROL_REQUEST_HEADERS, ACCESS_CONTROL_REQUEST_METHOD, ALLOW, CACHE_CONTROL, CONTENT_TYPE, ORIGIN, REFERER,
+    RETRY_AFTER, VARY,
 };
-use axum::http::{HeaderValue, Method, StatusCode, Uri};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use axum::middleware::Next;
 use axum::response::Response;
 use axum::routing::{MethodRouter, get};
@@ -25,6 +25,7 @@ use serde_json::{Value, json};
 use crate::config::Keep;
 use crate::numbers;
 use crate::stamp::Clock;
+use crate::tally::Tally;
 use crate::weather::{Problem, Weather};
 use crate::web::params::Params;
 
@@ -49,6 +50,9 @@ pub struct App {
     /// For how long answers from DMI are kept, for the documentation.
     pub keep: Keep,
     pub clock: Clock,
+    pub tally: Arc<Tally>,
+    /// Where the tally is, for the script of the documentation.
+    pub tally_url: Option<String>,
 }
 
 pub type Shared = Arc<App>;
@@ -69,6 +73,7 @@ pub fn router(app: Shared) -> Router {
     router
         .method_not_allowed_fallback(method_not_allowed)
         .layer(axum::middleware::from_fn(cors))
+        .layer(axum::middleware::from_fn_with_state(app.clone(), counted))
         .with_state(app)
 }
 
@@ -219,6 +224,42 @@ fn problem_with(problem: &Problem, place: &str) -> Response {
     }
 
     response
+}
+
+/// Count what is asked for: the kind of weather with how it was answered, and the site that asked.
+async fn counted(State(app): State<Shared>, request: Request, next: Next) -> Response {
+    let kind = (request.method() == Method::GET)
+        .then(|| kind(request.uri().path()))
+        .flatten();
+    let Some(kind) = kind.filter(|_| app.tally.is_on()) else {
+        return next.run(request).await;
+    };
+
+    app.tally.count("caller", &caller(request.headers()), "");
+    let response = next.run(request).await;
+    app.tally.count("request", kind, response.status().as_str());
+
+    response
+}
+
+/// The kind of weather that a path asks for.
+fn kind(path: &str) -> Option<&'static str> {
+    let kind = path.strip_prefix("/api/weather/")?.split('/').next()?;
+
+    ["current", "forecast", "historical"]
+        .into_iter()
+        .find(|known| *known == kind)
+}
+
+/// The site whose page sent a request, which its browser tells. A program tells nothing.
+fn caller(headers: &HeaderMap) -> String {
+    [ORIGIN, REFERER]
+        .into_iter()
+        .filter_map(|name| headers.get(name)?.to_str().ok()?.split_once("://"))
+        .map(|(_, rest)| rest.split(['/', '?', '#']).next().unwrap_or_default().to_lowercase())
+        .map(|host| host.strip_prefix("www.").unwrap_or(&host).to_owned())
+        .find(|host| !host.is_empty())
+        .unwrap_or_else(|| "(none)".to_owned())
 }
 
 /// Let pages on any site read the API, the way the PHP application's CORS settings did.

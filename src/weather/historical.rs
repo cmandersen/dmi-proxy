@@ -92,6 +92,8 @@ impl Weather {
     ) -> Option<Arc<Records>> {
         let key = (station.to_owned(), parameter, resolution, from.seconds, to.seconds);
         if let Some(kept) = self.records.get(&key, self.clock.now()) {
+            self.count_kept("climate");
+
             return Some(kept);
         }
 

@@ -71,6 +71,8 @@ impl Weather {
     fn observation(&self, station: &str, parameter: &'static str) -> Option<Observation> {
         let key = (station.to_owned(), parameter);
         if let Some(kept) = self.observations.get(&key, self.clock.now()) {
+            self.count_kept("observations");
+
             return kept;
         }
 
