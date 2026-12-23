@@ -138,6 +138,50 @@ async fn the_front_page_tells_for_how_long_answers_are_kept_and_which_year_it_is
 }
 
 #[tokio::test]
+async fn requests_are_counted_by_the_kind_of_weather_and_the_site_that_asked() {
+    let (dmi, app, _clock) = testing::app();
+    testing::measure_everything(&dmi);
+    let now = "/api/weather/current/odense?parameters[]=temperature";
+    let from = |name, site| [(name, site)];
+
+    send_to(&app, Method::GET, now, &from("Origin", "https://www.cma.dk")).await;
+    send_to(&app, Method::GET, now, &from("Referer", "https://DMI.cma.dk/?a=b")).await;
+    send_to(&app, Method::GET, now, &from("Origin", "null")).await;
+    get_from(&app, "/api/weather/forecast/odense?hours=0").await;
+    // None of these is a request for the weather.
+    send_to(&app, Method::OPTIONS, now, &[]).await;
+    get_from(&app, "/api/weather/tomorrow/odense").await;
+    get_from(&app, "/up").await;
+
+    let counted: Vec<String> = app
+        .tally
+        .counted()
+        .into_iter()
+        .filter(|counted| counted.starts_with("caller") || counted.starts_with("request"))
+        .collect();
+    assert_eq!(
+        counted,
+        [
+            "caller | (none) | : 2",
+            "caller | cma.dk | : 1",
+            "caller | dmi.cma.dk | : 1",
+            "request | current | 200: 3",
+            "request | forecast | 422: 1",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn the_front_page_loads_the_script_of_the_tally() {
+    let page = get("/").await;
+
+    assert!(
+        page.text()
+            .contains("<script async src=\"http://tally.test/tally.js\"></script>")
+    );
+}
+
+#[tokio::test]
 async fn the_files_of_a_website_are_there_and_may_be_kept_for_a_day() {
     let robots = get("/robots.txt").await;
     let icon = get("/favicon.ico").await;

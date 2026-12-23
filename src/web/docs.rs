@@ -18,9 +18,17 @@ pub async fn show(State(app): State<Shared>) -> Response {
         .replace("%%forecast%%", &length(app.keep.forecast))
         .replace("%%historical%%", &length(app.keep.historical))
         .replace("%%stations%%", &length(app.keep.stations))
-        .replace("%%year%%", year);
+        .replace("%%year%%", year)
+        .replace("%%tally%%", &script(app.tally_url.as_deref()));
 
     respond(StatusCode::OK, HTML, page)
+}
+
+/// The script of the tally, which counts the visits to the page. It must not hold up the page.
+fn script(tally: Option<&str>) -> String {
+    tally.map_or_else(String::new, |url| {
+        format!("    <script async src=\"{url}/tally.js\"></script>\n")
+    })
 }
 
 /// A number of seconds in the largest unit that fits: `5 minutes`, `24 hours`.
@@ -37,6 +45,15 @@ fn length(seconds: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_script_of_the_tally_is_only_there_when_there_is_a_tally() {
+        assert_eq!(
+            script(Some("https://tally.test")),
+            "    <script async src=\"https://tally.test/tally.js\"></script>\n"
+        );
+        assert_eq!(script(None), "");
+    }
 
     #[test]
     fn a_length_of_time_is_told_in_the_largest_unit_that_fits() {

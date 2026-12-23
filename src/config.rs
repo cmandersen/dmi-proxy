@@ -14,6 +14,11 @@ pub struct Config {
     /// The keys DMI asks for. Without them it refuses every request.
     pub keys: Keys,
     pub keep: Keep,
+    /// Where the tally is, which counts how the API is used, without a slash at the end. The documentation page tells
+    /// it of itself.
+    pub tally_url: Option<String>,
+    /// What the tally asks of a program that tells it something. Without it the requests are not counted.
+    pub tally_token: Secret,
 }
 
 /// For how many seconds each kind of answer from DMI is kept before it is asked for again.
@@ -111,6 +116,8 @@ impl Config {
                 historical: seconds("DMI_CACHE_HISTORICAL", 86_400)?,
                 stations: seconds("DMI_CACHE_STATIONS", 86_400)?,
             },
+            tally_url: var("TALLY_URL").map(|url| url.trim_end_matches('/').to_owned()),
+            tally_token: Secret(var("TALLY_TOKEN").unwrap_or_default()),
         })
     }
 
@@ -226,6 +233,18 @@ mod tests {
         assert!(shown.contains("observations: [hidden]"));
         assert!(!shown.contains("key-for"));
         assert!(with.missing_keys().is_empty());
+    }
+
+    #[test]
+    fn the_tally_is_optional_and_its_token_is_not_shown() {
+        let without = config(&[]).unwrap();
+        assert_eq!(without.tally_url, None);
+        assert!(without.tally_token.is_empty());
+
+        let with = config(&[("TALLY_URL", "https://tally.test/"), ("TALLY_TOKEN", " secret-token ")]).unwrap();
+        assert_eq!(with.tally_url.as_deref(), Some("https://tally.test"));
+        assert_eq!(with.tally_token.reveal(), "secret-token");
+        assert!(!format!("{with:?}").contains("secret-token"));
     }
 
     #[test]

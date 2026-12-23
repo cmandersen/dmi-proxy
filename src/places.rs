@@ -88,13 +88,23 @@ impl Places {
             return Ok(rounded(lat, lon));
         }
 
+        match self.known(location) {
+            Some((_, at)) => Ok(rounded(at.lat, at.lon)),
+            None => Err(Unknown::Name(self.suggest(&normalize(location)))),
+        }
+    }
+
+    /// What the file calls the place that is asked for by a name, however it was written. `None` for coordinates, and
+    /// for a name nobody has.
+    pub fn name(&self, location: &str) -> Option<&str> {
+        self.known(location).map(|(name, _)| name.as_str())
+    }
+
+    fn known(&self, location: &str) -> Option<(&String, &Coordinates)> {
         let name = normalize(location);
         let name = self.aliases.get(&name).unwrap_or(&name);
 
-        match self.coordinates.get(name) {
-            Some(at) => Ok(rounded(at.lat, at.lon)),
-            None => Err(Unknown::Name(self.suggest(&normalize(location)))),
-        }
+        self.coordinates.get_key_value(name)
     }
 
     /// The names that are close to a name nobody has, the closest first.
@@ -270,6 +280,15 @@ mod tests {
         assert_eq!(places().find("KØBENHAVN"), places().find("københavn"));
         assert_eq!(places().find("Århus"), places().find("aarhus"));
         assert_eq!(places().find("Copenhagen\n"), places().find("københavn"));
+    }
+
+    #[test]
+    fn a_place_has_one_name_whatever_it_is_asked_for_by() {
+        assert_eq!(places().name(" Copenhagen"), Some("københavn"));
+        assert_eq!(places().name("københavn"), Some("københavn"));
+        assert_eq!(places().name("8000"), Some("8000"));
+        assert_eq!(places().name("55.67,12.57"), None);
+        assert_eq!(places().name("atlantis"), None);
     }
 
     #[test]

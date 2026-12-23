@@ -22,6 +22,8 @@ in `docker-compose.override.yml`, copied from `docker-compose.override.yml.examp
   failed call is not kept
 - The calls to DMI block (ureq). The web layer runs them with `spawn_blocking`, and the parameters of one
   request are asked for at the same time on scoped threads
+- What the API is asked for is counted in memory and sent to the tally (`src/tally.rs`). It must never delay an
+  answer, and never hold an address, coordinates or a key
 - The compose service is named `web`: the deployment maps the domain to that name
 
 ## Code Style

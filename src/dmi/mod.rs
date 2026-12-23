@@ -2,6 +2,7 @@
 //!
 //! DMI answers one parameter for each request, so a question for the weather is several requests.
 
+pub mod counted;
 #[cfg(test)]
 pub mod fake;
 pub mod http;

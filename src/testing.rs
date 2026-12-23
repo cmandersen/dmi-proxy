@@ -8,6 +8,7 @@ use crate::config::Config;
 use crate::dmi::fake::Fake;
 use crate::places::Places;
 use crate::stamp::{self, Clock, Stamp};
+use crate::tally::Tally;
 use crate::weather::Weather;
 use crate::web::{App, Shared};
 
@@ -23,7 +24,18 @@ pub fn weather() -> (Arc<Fake>, Weather, Clock) {
     let places = Places::read(include_str!("places.test.json")).expect("the places of the tests can be read");
     let keep = Config::with(&[]).expect("the defaults are valid").keep;
 
-    (dmi.clone(), Weather::new(dmi, places, clock.clone(), keep), clock)
+    (
+        dmi.clone(),
+        Weather::new(dmi, places, clock.clone(), keep, tally()),
+        clock,
+    )
+}
+
+/// A tally that counts, but is never told of it.
+pub fn tally() -> Arc<Tally> {
+    let settings = [("TALLY_URL", "http://tally.test"), ("TALLY_TOKEN", "secret-token")];
+
+    Arc::new(Tally::new(&Config::with(&settings).expect("the settings are valid")))
 }
 
 /// The whole application at noon, around the weather service of the tests.
@@ -37,6 +49,8 @@ pub fn app() -> (Arc<Fake>, Shared, Clock) {
             weather,
             keep,
             clock: clock.clone(),
+            tally: tally(),
+            tally_url: Some("http://tally.test".to_owned()),
         }),
         clock,
     )

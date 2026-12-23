@@ -27,6 +27,8 @@ impl Weather {
     /// The station closest to a place. It is asked for once and then kept, because stations rarely move.
     pub(super) fn station(&self, at: Coordinates) -> Result<Arc<Station>, Problem> {
         if let Some(station) = self.stations.get(&place(at), self.clock.now()) {
+            self.count_kept("stations");
+
             return Ok(station);
         }
 
