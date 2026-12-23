@@ -121,7 +121,7 @@ for DMI, and their answers were compared byte by byte. These are the differences
   same place
 - A parameter that DMI failed to answer is asked for again at the next request, and not left out for as long
   as the answer was kept
-- DMI is asked again after it cannot be reached or answers with a 5xx, and not after a 4xx
+- DMI is asked again after it cannot be reached or answers with a 429 or a 5xx, and not after another 4xx
 - A station without a position is skipped (it was a 500), and a forecast that is not JSON is a 502 (it was
   a 500)
 - JSON holds `/` and `ø` as they are, not as `\/` and `\u00f8`
